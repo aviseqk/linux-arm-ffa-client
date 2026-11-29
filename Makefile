@@ -1,11 +1,16 @@
 ifneq ($(KERNELRELEASE),)
 
 obj-m += arm-ffa-client.o
-#arm-ffa-client-y := helpers/ffa-direct-msg.o
 
-#ccflags-y := -I$(src)/include
+arm-ffa-client-y := ffa-client-main.o \
+		helpers/ffa-direct-msg.o \
+		helpers/ffa-indirect-msg.o \
+		helpers/ffa-notifications.o
+
+ccflags-y := -I$(src)/include
 
 else
+
 ROOT          ?= $(abspath $(CURDIR))
 
 KDIR ?= $(ROOT)/../kvm-ffa-guest-relay/linux/
@@ -15,12 +20,15 @@ KOUT ?= $(ROOT)/build
 ARCH ?= arm64
 CROSS_COMPILE ?= aarch64-none-linux-gnu-
 
-.PHONY: all clean
+.PHONY: all clean rebuild
 
 all:
+	mkdir -p $(KOUT)
+
 	$(MAKE) -C $(KDIR) \
 		O=$(KOBJ_DIR) \
-		M=$(CURDIR) \
+		M=$(ROOT) \
+		MO=$(KOUT) \
 		ARCH=$(ARCH) \
 		CROSS_COMPILE="$(CROSS_COMPILE)" \
 		modules
@@ -28,9 +36,13 @@ all:
 clean:
 	$(MAKE) -C $(KDIR) \
 		O=$(KOBJ_DIR) \
-		M=$(CURDIR) \
+		M=$(ROOT) \
+		MO=$(KOUT) \
 		ARCH=$(ARCH) \
 		CROSS_COMPILE="$(CROSS_COMPILE)" \
 		clean
+
+rebuild: clean
+	$(MAKE) all
 
 endif
