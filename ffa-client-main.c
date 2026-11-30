@@ -33,8 +33,15 @@ void ffa_ref_sched_recv_cb(u16 vcpu, bool is_per_vcpu, void *cb_data)
 
 static int ffa_ref_client_probe(struct ffa_device *ffa_dev)
 {
+	struct ffa_client_ctx* ctx;
 	const struct ffa_notifier_ops *notifier_ops;
 	int ret;
+
+	ctx = devm_kzalloc(&ffa_dev->dev, sizeof(*ctx), GFP_KERNEL);
+	if (!ctx)
+		return -ENOMEM;
+
+	ffa_dev_set_drvdata(ffa_dev, ctx);
 
 	dev_info(&ffa_dev->dev, "FF-A reference client probed\n");
 	dev_info(&ffa_dev->dev,
@@ -135,6 +142,15 @@ static int ffa_ref_client_probe(struct ffa_device *ffa_dev)
 	} else {
 		dev_info(&ffa_dev->dev, "Linux <-> SP indirect messaging test PASSED\n");
 	}
+
+	void *page;
+	ret = scratchpad(&page, ffa_dev);
+	if (ret){
+		dev_info(&ffa_dev->dev, "scratchpad failed with %d\n", ret);
+		return ret;
+	}
+
+	print_payload(page, ffa_dev);
 
 	return 0;
 }

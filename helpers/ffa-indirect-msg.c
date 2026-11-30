@@ -9,23 +9,9 @@
 
 #define FFA_SP_INDIRECT_RESP_TIMEOUT		msecs_to_jiffies(5000)
 
-struct ffa_ref_indirect_msg {
-	u32 magic;
-	u32 opcode;
-	u32 sequence;
-	u32 count;
 
-	u64 values[4];
-};
 
-struct ffa_ref_indirect_ctx {
-	struct completion response_ready;
 
-	struct ffa_ref_indirect_msg response;
-
-	bool registered;
-	bool received;
-};
 
 /* framework Rx-buffer-full callback API */
 static void ffa_ref_fwk_rx_callback( int notify_id, void *cb_data, void *buf)
@@ -50,7 +36,8 @@ int ffa_indirect_msg_test(struct ffa_device *ffa_dev)
 	const struct ffa_msg_ops *msg_ops;
 	const struct ffa_notifier_ops *notifier_ops;
 
-	struct ffa_ref_indirect_ctx *ctx;
+	struct ffa_client_ctx* client_ctx;
+	struct ffa_ref_indirect_ctx* ctx;
 	struct ffa_ref_indirect_msg request = {
 		.magic = FFA_REF_INDIRECT_REQUEST_MAGIC,
 		.opcode = FFA_REF_INDIRECT_OPCODE_XOR,
@@ -69,6 +56,9 @@ int ffa_indirect_msg_test(struct ffa_device *ffa_dev)
 	if (!ffa_dev->ops || !ffa_dev->ops->msg_ops || !ffa_dev->ops->notifier_ops)
 		return -EOPNOTSUPP;
 
+	client_ctx = ffa_dev_get_drvdata(ffa_dev);
+	ctx = &client_ctx->ind_ctx;
+
 	msg_ops = ffa_dev->ops->msg_ops;
 	notifier_ops = ffa_dev->ops->notifier_ops;
 
@@ -80,10 +70,6 @@ int ffa_indirect_msg_test(struct ffa_device *ffa_dev)
 		return -EOPNOTSUPP;
 	}
 
-	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
-	if (!ctx)
-		return -ENOMEM;
-
 	init_completion(&ctx->response_ready);
 
 	// register for the Rx-Buffer-Full framework notification
@@ -93,7 +79,6 @@ int ffa_indirect_msg_test(struct ffa_device *ffa_dev)
 
 	if (ret) {
 		dev_err(&ffa_dev->dev, "Framework notification registration failed: %d\n", ret);
-		kfree(ctx);
 		return ret;
 	}
 
@@ -108,7 +93,7 @@ int ffa_indirect_msg_test(struct ffa_device *ffa_dev)
 	}
 
 	ctx->registered = true;
-	ffa_dev_set_drvdata(ffa_dev, ctx);
+	//ffa_dev_set_drvdata(ffa_dev, ctx);
 
 	dev_info(&ffa_dev->dev, "Sending indirect FF-A request to SP\n");
 
@@ -177,16 +162,24 @@ unregister:
 	notifier_ops->sched_recv_cb_unregister(ffa_dev);
 
 	ctx->registered = false;
-	ffa_dev_set_drvdata(ffa_dev, NULL);
-
-	kfree(ctx);
 
 	return ret;
 }
 
+static void ffa_ref_indirect_ctx_cleanup(struct ffa_client_ctx *ctx)
+{
+	struct ffa_ref_indirect_ctx *ind_ctx = &ctx->ind_ctx;
+
+	ind_ctx->registered = false;
+	ind_ctx->received = false;
+
+	memset(&ind_ctx->response, 0, sizeof(ind_ctx->response));
+}
+
 void ffa_indirect_msg_remove(struct ffa_device *ffa_dev)
 {
-	struct ffa_ref_indirect_ctx *ctx = ffa_dev_get_drvdata(ffa_dev);
+	struct ffa_client_ctx *client_ctx = ffa_dev_get_drvdata(ffa_dev);
+	struct ffa_ref_indirect_ctx *ctx = &client_ctx->ind_ctx;
 
 	if (ctx) {
 		if (ctx->registered &&
@@ -196,7 +189,7 @@ void ffa_indirect_msg_remove(struct ffa_device *ffa_dev)
 			
 			ffa_dev->ops->notifier_ops->fwk_notify_relinquish(ffa_dev, 0);
 		}
-		ffa_dev_set_drvdata(ffa_dev, NULL);
-		kfree(ctx);
+
+		ffa_ref_indirect_ctx_cleanup(client_ctx);
 	}
 }
