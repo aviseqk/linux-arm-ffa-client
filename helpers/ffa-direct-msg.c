@@ -17,15 +17,6 @@
 
 #define FFA_REF_STATUS_OK           0
 
-/* Application-level message payload protocol for Direct messaging v2 */
-#define FFA_REF2_REQUEST_MAGIC		0x4c4e5832ULL
-#define FFA_REF2_OPCODE_XOR		0x1ULL
-#define FFA_REF2_RESPONSE_MAGIC		0x53505232ULL
-#define FFA_REF2_XOR_MASK		0xa5a5a5a5a5a5a5a5ULL
-#define FFA_REF2_STATUS_OK		0x0ULL
-#define FFA_REF2_SEQUENCE_NO		0x1ULL
-
-
 int ffa_direct_msg_test(struct ffa_device *ffa_dev)
 {
 	const struct ffa_msg_ops *msg_ops;

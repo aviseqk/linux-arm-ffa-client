@@ -159,7 +159,7 @@ int ffa_indirect_msg_test(struct ffa_device *ffa_dev)
 
 unregister:
 	notifier_ops->fwk_notify_relinquish(ffa_dev, 0);
-	notifier_ops->sched_recv_cb_unregister(ffa_dev);
+	//notifier_ops->sched_recv_cb_unregister(ffa_dev);
 
 	ctx->registered = false;
 
