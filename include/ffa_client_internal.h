@@ -24,6 +24,7 @@
 #define FFA_REF2_RESPONSE_MAGIC		0x53505232ULL
 #define FFA_REF2_XOR_MASK		0xa5a5a5a5a5a5a5a5ULL
 #define FFA_REF2_STATUS_OK		0x0ULL
+
 #define FFA_REF2_SEQUENCE_NO		0x1ULL
 
 struct ffa_ref_indirect_msg {
@@ -70,5 +71,8 @@ void ffa_ref_sched_recv_cb(u16 vcpu, bool is_per_vcpu, void *cb_data);
 
 int ffa_ref_notification_complete_test(struct ffa_device *ffa_dev);
 
+int scratchpad(void **page, struct ffa_device *ffa_dev);
+
+void print_payload(void *page, struct ffa_device *ffa_dev);
 
 #endif

@@ -143,6 +143,7 @@ static int ffa_ref_client_probe(struct ffa_device *ffa_dev)
 		dev_info(&ffa_dev->dev, "Linux <-> SP indirect messaging test PASSED\n");
 	}
 
+	// TODO: scratchpad is a temp name, rename it later
 	void *page;
 	ret = scratchpad(&page, ffa_dev);
 	if (ret){

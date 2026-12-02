@@ -5,7 +5,8 @@ obj-m += arm-ffa-client.o
 arm-ffa-client-y := ffa-client-main.o \
 		helpers/ffa-direct-msg.o \
 		helpers/ffa-indirect-msg.o \
-		helpers/ffa-notifications.o
+		helpers/ffa-notifications.o \
+		helpers/ffa-memory.o
 
 ccflags-y := -I$(src)/include
 
