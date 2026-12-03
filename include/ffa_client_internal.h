@@ -49,6 +49,9 @@ struct ffa_ref_sp_mem_ctx {
 	struct page *shared_page;
 	u64 g_handle;
 	u64 tag;
+
+	bool share_active;
+	bool borrower_relenquished;
 };
 
 struct ffa_client_ctx {
@@ -72,6 +75,8 @@ void ffa_ref_sched_recv_cb(u16 vcpu, bool is_per_vcpu, void *cb_data);
 int ffa_ref_notification_complete_test(struct ffa_device *ffa_dev);
 
 int scratchpad(void **page, struct ffa_device *ffa_dev);
+
+void ffa_memory_cleanup(struct ffa_device *ffa_dev);
 
 void print_payload(void *page, struct ffa_device *ffa_dev);
 

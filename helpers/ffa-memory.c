@@ -7,9 +7,11 @@
 #define FFA_SP_CMD_UNMAP_SHARED_MEM		0x12
 
 #define SP_STATUS_SHARING_ACK			8
-#define SP_STATUS_MEM_OP_FAILED			9
+#define SP_STATUS_RELINQUISH_ACK		9
+#define SP_STATUS_MEM_OP_FAILED			10
 
-struct test_payload {
+// TODO: rename to shared_mem_test_payload
+struct shared_mem_test_payload {
 	u32 magic;
 	u32 version;
 
@@ -18,8 +20,8 @@ struct test_payload {
 
 void populate_page_with_test_payload(void *page)
 {
-	struct test_payload *payload;
-	payload = (struct test_payload *)page;
+	struct shared_mem_test_payload *payload;
+	payload = (struct shared_mem_test_payload *)page;
 
 	payload->magic = 0x33333333;
 	payload->version = 0x1;
@@ -31,7 +33,7 @@ void populate_page_with_test_payload(void *page)
 
 void print_payload(void *page, struct ffa_device *ffa_dev)
 {
-	struct test_payload *payload = page;
+	struct shared_mem_test_payload *payload = page;
 
 	dev_info(&ffa_dev->dev, "Magic: %u Version: %u \nValues:  ", payload->magic, payload->version);
 	for (int i = 0; i < 4; i++) {
@@ -105,13 +107,17 @@ int do_memory_share(struct ffa_device *ffa_dev)
 
 	ctx->g_handle = share_args.g_handle;
 	ctx->tag = share_args.tag;
+	ctx->share_active = true;
+	ctx->borrower_relenquished = false;
+
 	dev_info(&ffa_dev->dev, "Shared page with SP 0x%x, Handle: 0x%llx tag: 0x%llx\n",
 			ffa_dev->vm_id, share_args.g_handle, share_args.tag);
 	return 0;
 }
 
 
-int inform_sp(struct ffa_device *ffa_dev, uint64_t handle, uint64_t tag)
+int inform_sp(struct ffa_device *ffa_dev, uint64_t handle, uint64_t tag,
+		uint32_t opcode, uint64_t expected_status)
 {
 	dev_dbg(&ffa_dev->dev, "inform_sp() called\n");
 
@@ -119,9 +125,9 @@ int inform_sp(struct ffa_device *ffa_dev, uint64_t handle, uint64_t tag)
 
 	struct ffa_send_direct_data2 msg = {0};
 	int ret;
-	
+
 	msg.data[0] = FFA_REF2_REQUEST_MAGIC;
-	msg.data[1] = FFA_SP_CMD_MAP_SHARED_MEM;
+	msg.data[1] = opcode;
 	msg.data[2] = handle;
 	msg.data[3] = tag;
 
@@ -131,13 +137,22 @@ int inform_sp(struct ffa_device *ffa_dev, uint64_t handle, uint64_t tag)
 	if (ret) {
 		return ret;
 	}
+	
+	// TODO: SP also echoes the handle and tag as the direct response, check that too
+	if (msg.data[0] != FFA_REF2_RESPONSE_MAGIC ||
+		msg.data[1] != expected_status ||
+		msg.data[2] != handle) {
+		dev_err(&ffa_dev->dev, "SP did not acknowledge memory request (status code: %ld)\n", msg.data[1]);
 
-	if (msg.data[1] != SP_STATUS_SHARING_ACK) {
-		dev_err(&ffa_dev->dev, "SP did not acknowledge memory receival (status code: %ld)\n", msg.data[1]);
+		dev_err(&ffa_dev->dev, "Response Magic: 0x%llx status: 0x%llx, expected_status: 0x%llx",
+				(unsigned long long)msg.data[0],
+				(unsigned long long)msg.data[1],
+				(unsigned long long)expected_status);
+
 		return -EPROTO;
 	}
 
-	dev_info(&ffa_dev->dev, "[SP Ack] informed Memory retrieval completed\n");
+	dev_info(&ffa_dev->dev, "[SP Ack] informed Memory operation completed\n");
 	
 	return 0;
 }
@@ -181,12 +196,37 @@ int scratchpad(void **page, struct ffa_device *ffa_dev)
 		goto err_free;
 	}
 
-	ret = inform_sp(ffa_dev, ctx->g_handle, ctx->tag);
+	// Step 1: Ask the SP to map the retrieve and map the shared page
+	ret = inform_sp(ffa_dev, ctx->g_handle, ctx->tag,
+			FFA_SP_CMD_MAP_SHARED_MEM, SP_STATUS_SHARING_ACK);
 	if (ret) {
 		dev_err(&ffa_dev->dev, "FF-A Direct Messaging v2 Failed: %d\n", ret);
 		goto err_reclaim;
 	}
 	dev_info(&ffa_dev->dev, "SP has been informed with the shared page handle and SP acknowledged\n");
+
+	// Step 2: Ask the SP to unmap the shared page from its mappings, and relinquish it
+	ret = inform_sp(ffa_dev, ctx->g_handle, ctx->tag, 
+			FFA_SP_CMD_UNMAP_SHARED_MEM, SP_STATUS_RELINQUISH_ACK);
+	if (ret) {
+		dev_err(&ffa_dev->dev, "SP failed to unmap and relinquish shared memory: %d\n", ret);
+		return ret;
+	}
+	ctx->borrower_relenquished = true;
+
+	// Step 3: If the Step 2 succeeded as in the SP responded that it has successfully unmapped and relinuqished
+	// the shared memoryh region, Linux being the original owner can now reclaim that memory back totally
+	ret = ffa_dev->ops->mem_ops->memory_reclaim(ctx->g_handle, 0);
+
+	if (ret) {
+		dev_err(&ffa_dev->dev, "FFA_MEM_RECLAIM failed: %d\n", ret);
+		return ret;
+	}
+
+	ctx->share_active = false;
+	ctx->borrower_relenquished = false;
+
+	dev_info(&ffa_dev->dev, "FFA_MEM_RECLAIM succeeded, ownership now back to Linux\n");
 
 	return 0;
 
@@ -196,5 +236,34 @@ err_reclaim:
 err_free:
 	__free_page(ctx->shared_page);
 	ctx->shared_page = NULL;
-	return -EINVAL;;
+	return -EINVAL;
+}
+
+void ffa_memory_cleanup(struct ffa_device *ffa_dev)
+{
+	struct ffa_client_ctx *client_ctx = ffa_dev_get_drvdata(ffa_dev);
+
+	struct ffa_ref_sp_mem_ctx *ctx = &client_ctx->mem_ctx;
+
+	if (!ctx->shared_page)
+		return;
+
+	// retry reclaim only if the borrower has already relinquished the page
+	if (ctx->share_active && ctx->borrower_relenquished) {
+		int ret = ffa_dev->ops->mem_ops->memory_reclaim(ctx->g_handle, 0);
+
+		if (ret) {
+			dev_err(&ffa_dev->dev, "Cleanup: memory reclaim failed: %d\n", ret);
+			return;
+		}
+		ctx->share_active = false;
+	}
+
+	if (ctx->share_active) {
+		dev_err(&ffa_dev->dev, "Cleanup: shared memory still active; retaining page\n");
+		return;
+	}
+	__free_page(ctx->shared_page);
+	ctx->shared_page = NULL;
+	dev_info(&ffa_dev->dev, "Shared page released\n");
 }

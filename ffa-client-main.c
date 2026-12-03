@@ -167,6 +167,8 @@ static void ffa_ref_client_remove(struct ffa_device *ffa_dev)
 		ffa_dev->ops->notifier_ops->sched_recv_cb_unregister(ffa_dev);
 	}
 
+	ffa_memory_cleanup(ffa_dev);
+
 	dev_info(&ffa_dev->dev, "FF-A reference client removed\n");
 }
 
